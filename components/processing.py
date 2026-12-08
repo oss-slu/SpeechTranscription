@@ -4,6 +4,7 @@
 Whisper's transcribe call can't be interrupted from inside, so the only way to stop
 it is to stop the process running it. Messages come back over a queue as tuples:
     ("progress", stage, fraction)  -- fraction is overall progress from 0.0 to 1.0
+    ("media_progress", fraction)   -- fraction of the source recording transcribed
     ("done", transcript)
     ("error", user_message, details)
 """
@@ -11,6 +12,18 @@ import multiprocessing
 import queue
 import time
 import traceback
+
+
+def formatMediaProgress(fraction, duration):
+    """Format the position in the recording, using the same units on both sides."""
+    def timestamp(seconds):
+        minutes, seconds = divmod(int(seconds), 60)
+        if duration >= 3600:
+            hours, minutes = divmod(minutes, 60)
+            return f"{hours:02}:{minutes:02}:{seconds:02}"
+        return f"{minutes:02}:{seconds:02}"
+
+    return f"Audio {timestamp(fraction * duration)} / {timestamp(duration)}"
 
 
 def describeTranscriptionError(error):
@@ -39,7 +52,9 @@ def _transcriptionWorker(audioFile, messages):
         # Imported here so the slow whisper/torch import happens in the worker process
         import diarizationAndTranscription
         transcript = diarizationAndTranscription.transcribe(
-            audioFile, on_progress=lambda stage, fraction: messages.put(("progress", stage, fraction)))
+            audioFile,
+            on_progress=lambda stage, fraction: messages.put(("progress", stage, fraction)),
+            on_media_progress=lambda fraction: messages.put(("media_progress", fraction)))
         messages.put(("done", transcript))
     except BaseException as error:
         messages.put(("error", describeTranscriptionError(error), traceback.format_exc()))
