@@ -5,7 +5,7 @@ from components.utils import createButton, lockItem, unlockItem
 from components.error_handler import global_error_handler, show_error_popup
 from components.constants import LOCK_ICON, UNLOCK_ICON, CLEAR_ICON
 from components.salt_utils import format_correction_for_convention_box
-from components.processing import TranscriptionJob
+from components.processing import TranscriptionJob, formatMediaProgress
 from audio import AudioManager
 from grammar import GrammarChecker
 from export import Exporter
@@ -268,6 +268,7 @@ class audioMenu(CTkFrame):
         self.progressCanvas.pack(pady=(0, 4))
         self.progressLabel = CTkLabel(self.progressFrame, text="", font=("Arial", max(LABEL_FONT_SIZE - 3, 12)))
         self.progressLabel.pack()
+        self.mediaTimeLabel = CTkLabel(self.progressFrame, text="", font=self.progressLabel.cget("font"))
         self._hideProgressId = None
         self._animateId = None
 
@@ -576,6 +577,7 @@ class audioMenu(CTkFrame):
             self._hideProgressId = None
         self.transcribeButton.grid(row=2, column=0, rowspan=1, columnspan=2)
         self.transcribeButton.configure(height=100)  # Keep button visible
+        self.mediaTimeLabel.pack_forget()
         self.progressFrame.grid(row=3, column=0, columnspan=2, padx=10, pady=10, sticky=N)
         self.progressLabel.configure(text=status)
         self.progress = 0
@@ -632,6 +634,7 @@ class audioMenu(CTkFrame):
             self.update_progress_bar(1.0, status)
         else:
             self.running = False
+            self.mediaTimeLabel.pack_forget()
             self.progressLabel.configure(text=status)
         # Hide after a short delay without freezing the window
         self._hideProgressId = self.after(1500 if not completed else 500, self._hideProgressBar)
@@ -730,6 +733,9 @@ class audioMenu(CTkFrame):
             elif kind == "progress":
                 stage, fraction = message[1], message[2]
                 self.update_progress_bar(min(fraction, 0.99), f"{stage}... {int(fraction * 100)}%")
+            elif kind == "media_progress" and self.audio.duration > 0:
+                self.mediaTimeLabel.configure(text=formatMediaProgress(message[1], self.audio.duration))
+                self.mediaTimeLabel.pack()
             elif kind == "done":
                 self._finishProcessing(message[1])
                 return

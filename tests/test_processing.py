@@ -12,7 +12,7 @@ import time
 import pytest
 
 import grammar as grammar_module
-from components.processing import TranscriptionJob, describeTranscriptionError
+from components.processing import TranscriptionJob, describeTranscriptionError, formatMediaProgress
 
 
 # Worker targets must be module-level so the spawned process can import them.
@@ -127,6 +127,17 @@ class TestTranscriptionJob:
 ])
 def test_errors_explain_what_to_do(error, expected):
     assert expected in describeTranscriptionError(error)
+
+
+@pytest.mark.parametrize("fraction,duration,expected", [
+    (0, 8, "Audio 00:00 / 00:08"),
+    (0.5, 125, "Audio 01:02 / 02:05"),
+    (1, 0.8, "Audio 00:00 / 00:00"),
+    (0.5, 3600, "Audio 00:30:00 / 01:00:00"),
+    (1, 3661, "Audio 01:01:01 / 01:01:01"),
+])
+def test_format_media_progress(fraction, duration, expected):
+    assert formatMediaProgress(fraction, duration) == expected
 
 
 class TestGrammarCheckerCancellation:
@@ -251,6 +262,24 @@ class TestAudioMenuProcessing:
         assert menu.progressLabel.cget("text") == "Transcription complete"
         assert menu.popups == []
 
+    def test_media_time_tracks_transcription_and_resets_on_retry(self, menu):
+        menu.audio.duration = 120
+        FakeJob.script = [("progress", "Loading model", 0.05)]
+        menu.toggleTranscription()
+        assert _pump(menu, lambda: menu.progressLabel.cget("text") == "Loading model... 5%")
+        assert not menu.mediaTimeLabel.winfo_manager()
+
+        job = FakeJob.instances[0]
+        job.messages = [("progress", "Transcribing", 0.30), ("media_progress", 0.25)]
+        assert _pump(menu, lambda: menu.mediaTimeLabel.cget("text") == "Audio 00:30 / 02:00")
+        assert menu.mediaTimeLabel.winfo_manager() == "pack"
+
+        menu.cancelProcessing()
+        assert not menu.mediaTimeLabel.winfo_manager()
+        menu.toggleTranscription()
+        assert _pump(menu, lambda: len(FakeJob.instances) == 2)
+        assert not menu.mediaTimeLabel.winfo_manager()
+
     def test_repeated_clicks_start_only_one_job(self, menu):
         FakeJob.script = []  # job keeps running
         menu.startTranscription()
@@ -364,6 +393,22 @@ class TestWhisperProgressHook:
         assert result["text"] == "Hello."
         assert fractions == [0.25, 0.5, 0.75, 1.0]
         assert whisperTranscribe.tqdm is original
+
+    def test_media_fraction_is_independent_of_overall_job_progress(self, transcription, monkeypatch):
+        def transcribe_clip(filename, on_progress):
+            on_progress(0.25)
+            return {"text": "Hello.", "segments": []}
+
+        monkeypatch.setattr(transcription, "loadModel", lambda: None)
+        monkeypatch.setattr(transcription, "transcribeAudio", transcribe_clip)
+        monkeypatch.setattr(transcription.AudioSegment, "from_file", lambda filename: [])
+        stages, positions = [], []
+        transcription.transcribe(
+            "clip.wav", on_progress=lambda stage, value: stages.append((stage, value)),
+            on_media_progress=positions.append)
+        assert positions == [0.0, 0.25, 1.0]
+        assert stages[2][0] == "Transcribing"
+        assert stages[2][1] == pytest.approx(0.30)
 
     def test_falls_back_when_whisper_internals_change(self, transcription, monkeypatch):
         whisperTranscribe = importlib.import_module("whisper.transcribe")

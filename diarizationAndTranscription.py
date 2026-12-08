@@ -104,17 +104,24 @@ def formatTranscriptionWithTimestamps(transcription: str, timestamps: list):
             transcript += f"[{timestamp}] {line}\n"
     return transcript.strip()
 
-def transcribe(audioFile, on_progress=None):
-    '''on_progress(stage, fraction) reports the current step and overall progress (0.0 to 1.0).'''
+def transcribe(audioFile, on_progress=None, *, on_media_progress=None):
+    """Report overall job progress and, optionally, Whisper's fraction of the recording."""
     def report(stage, fraction):
         if on_progress:
             on_progress(stage, fraction)
 
+    def reportTranscribing(fraction):
+        report("Transcribing", 0.1 + 0.8 * fraction)
+        if on_media_progress:
+            on_media_progress(fraction)
+
     report("Loading model", 0.05)
     loadModel()
-    report("Transcribing", 0.1)
-    transcription = transcribeAudio(
-        audioFile, on_progress=lambda fraction: report("Transcribing", 0.1 + 0.8 * fraction))
+    reportTranscribing(0.0)
+    transcription = transcribeAudio(audioFile, on_progress=reportTranscribing)
+    # Whisper can finish without emitting a final progress update.
+    if on_media_progress:
+        on_media_progress(1.0)
     report("Formatting", 0.95)
     transcriptionText = formatTranscription(transcription["text"])
     # Use absolute times with millisecond precision
